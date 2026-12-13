@@ -1,0 +1,831 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Primitive Helpers (Zero-Trust, Denial-of-Wallet Ordering)
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalId(id) {
+      return id is string && (id == '' || (id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidJoinCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'lohithkumarlohith637@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // Relational / Master-Gate Helpers
+    // =========================================================================
+
+    function tournamentExists(tournamentId) {
+      return exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+    }
+
+    function isTournamentOrganizer(tournamentId) {
+      return tournamentExists(tournamentId) &&
+        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid;
+    }
+
+    function isTournamentMember(tournamentId) {
+      return exists(/databases/$(database)/documents/tournaments/$(tournamentId)/members/$(request.auth.uid));
+    }
+
+    function getMember(tournamentId) {
+      return get(/databases/$(database)/documents/tournaments/$(tournamentId)/members/$(request.auth.uid)).data;
+    }
+
+    function teamExists(tournamentId, teamId) {
+      return isValidId(teamId) &&
+        exists(/databases/$(database)/documents/tournaments/$(tournamentId)/teams/$(teamId));
+    }
+
+    function isTeamCaptain(tournamentId, teamId) {
+      return teamExists(tournamentId, teamId) &&
+        get(/databases/$(database)/documents/tournaments/$(tournamentId)/teams/$(teamId)).data.captainUid == request.auth.uid;
+    }
+
+    function hasCaptainScorePermission(tournamentId, teamId) {
+      return isTeamCaptain(tournamentId, teamId) &&
+        get(/databases/$(database)/documents/tournaments/$(tournamentId)/teams/$(teamId)).data.captainScorePermission == true &&
+        isTournamentMember(tournamentId) &&
+        getMember(tournamentId).organizerApproved == true;
+    }
+
+    function hasDualPlayerPermission(tournamentId, teamId) {
+      return isValidId(teamId) &&
+        isTournamentMember(tournamentId) &&
+        getMember(tournamentId).role == 'player' &&
+        getMember(tournamentId).teamId == teamId &&
+        getMember(tournamentId).captainApproved == true &&
+        getMember(tournamentId).organizerApproved == true;
+    }
+
+    function hasDualPlayerPermissionForMatch(tournamentId, homeTeamId, awayTeamId) {
+      return isTournamentMember(tournamentId) &&
+        getMember(tournamentId).role == 'player' &&
+        (getMember(tournamentId).teamId == homeTeamId ||
+          getMember(tournamentId).teamId == awayTeamId) &&
+        getMember(tournamentId).captainApproved == true &&
+        getMember(tournamentId).organizerApproved == true;
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['userId', 'displayName', 'hasAvatar', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'hasAvatar', 'createdAt', 'updatedAt']) &&
+        data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.hasAvatar is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['userId', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        data.userId == userId &&
+        data.email is string && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserAvatar(data, userId) {
+      return data.keys().hasAll(['userId', 'photoDataUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'photoDataUrl', 'updatedAt']) &&
+        data.userId == userId &&
+        data.photoDataUrl is string && data.photoDataUrl.size() >= 20 && data.photoDataUrl.size() <= 65000 &&
+        data.photoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserMembership(data, userId, tournamentId) {
+      return data.keys().hasAll(['userId', 'tournamentId', 'tournamentName', 'sport', 'role', 'teamId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'tournamentId', 'tournamentName', 'sport', 'role', 'teamId', 'createdAt', 'updatedAt']) &&
+        data.userId == userId &&
+        data.tournamentId == tournamentId &&
+        data.tournamentName is string && data.tournamentName.size() >= 1 && data.tournamentName.size() <= 100 &&
+        data.sport is string && data.sport.size() >= 1 && data.sport.size() <= 48 &&
+        data.role in ['organizer', 'captain', 'player'] &&
+        isOptionalId(data.teamId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJoinCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'tournamentId', 'tournamentName', 'sport', 'organizerId', 'createdAt']) &&
+        data.keys().hasOnly(['code', 'tournamentId', 'tournamentName', 'sport', 'organizerId', 'createdAt']) &&
+        data.code == code &&
+        isValidJoinCode(data.code) &&
+        isValidId(data.tournamentId) &&
+        data.tournamentName is string && data.tournamentName.size() >= 1 && data.tournamentName.size() <= 100 &&
+        data.sport is string && data.sport.size() >= 1 && data.sport.size() <= 48 &&
+        isValidId(data.organizerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTournament(data) {
+      return data.keys().hasAll(['name', 'sport', 'season', 'venue', 'joinCode', 'organizerId', 'organizerName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'sport', 'season', 'venue', 'joinCode', 'organizerId', 'organizerName', 'status', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.sport is string && data.sport.size() >= 2 && data.sport.size() <= 48 &&
+        data.season is string && data.season.size() >= 1 && data.season.size() <= 48 &&
+        data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 120 &&
+        isValidJoinCode(data.joinCode) &&
+        isValidId(data.organizerId) &&
+        data.organizerName is string && data.organizerName.size() >= 1 && data.organizerName.size() <= 80 &&
+        data.status in ['active', 'completed'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTournamentMember(data, tournamentId, memberId) {
+      return data.keys().hasAll(['userId', 'tournamentId', 'displayName', 'role', 'teamId', 'captainApproved', 'organizerApproved', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'tournamentId', 'displayName', 'role', 'teamId', 'captainApproved', 'organizerApproved', 'createdAt', 'updatedAt']) &&
+        data.userId == memberId &&
+        data.tournamentId == tournamentId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['organizer', 'captain', 'player'] &&
+        isOptionalId(data.teamId) &&
+        data.captainApproved is bool &&
+        data.organizerApproved is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeam(data, tournamentId) {
+      return data.keys().hasAll(['tournamentId', 'name', 'shortCode', 'captainUid', 'captainName', 'captainScorePermission', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tournamentId', 'name', 'shortCode', 'captainUid', 'captainName', 'captainScorePermission', 'createdAt', 'updatedAt']) &&
+        data.tournamentId == tournamentId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.shortCode is string && data.shortCode.size() >= 2 && data.shortCode.size() <= 6 &&
+        isOptionalId(data.captainUid) &&
+        data.captainName is string && data.captainName.size() <= 80 &&
+        data.captainScorePermission is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId', 'teamId', 'displayName', 'jerseyNumber', 'position',
+          'role', 'userId', 'hasAvatar', 'captainScoreApproval', 'organizerScoreApproval',
+          'addedVia', 'addedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tournamentId', 'teamId', 'displayName', 'jerseyNumber', 'position',
+          'role', 'userId', 'hasAvatar', 'captainScoreApproval', 'organizerScoreApproval',
+          'addedVia', 'addedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tournamentId == tournamentId &&
+        isValidId(data.teamId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.jerseyNumber is string && data.jerseyNumber.size() <= 8 &&
+        data.position is string && data.position.size() <= 40 &&
+        data.role in ['captain', 'player'] &&
+        isOptionalId(data.userId) &&
+        data.hasAvatar is bool &&
+        data.captainScoreApproval is bool &&
+        data.organizerScoreApproval is bool &&
+        data.addedVia in ['manual', 'contacts'] &&
+        isValidId(data.addedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerContact(data, tournamentId, playerId) {
+      return data.keys().hasAll(['tournamentId', 'teamId', 'playerId', 'userId', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tournamentId', 'teamId', 'playerId', 'userId', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        data.tournamentId == tournamentId &&
+        isValidId(data.teamId) &&
+        data.playerId == playerId &&
+        isOptionalId(data.userId) &&
+        data.email is string && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerAvatar(data, tournamentId, playerId) {
+      return data.keys().hasAll(['tournamentId', 'teamId', 'playerId', 'userId', 'photoDataUrl', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['tournamentId', 'teamId', 'playerId', 'userId', 'photoDataUrl', 'updatedByUid', 'updatedAt']) &&
+        data.tournamentId == tournamentId &&
+        isValidId(data.teamId) &&
+        data.playerId == playerId &&
+        isOptionalId(data.userId) &&
+        data.photoDataUrl is string && data.photoDataUrl.size() >= 20 && data.photoDataUrl.size() <= 65000 &&
+        data.photoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatch(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId', 'homeTeamId', 'homeTeamName', 'awayTeamId', 'awayTeamName',
+          'homeScore', 'awayScore', 'scheduledAt', 'venue', 'status',
+          'lastUpdatedByUid', 'lastUpdatedByName', 'lastUpdatedByRole', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tournamentId', 'homeTeamId', 'homeTeamName', 'awayTeamId', 'awayTeamName',
+          'homeScore', 'awayScore', 'scheduledAt', 'venue', 'status',
+          'lastUpdatedByUid', 'lastUpdatedByName', 'lastUpdatedByRole', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tournamentId == tournamentId &&
+        isValidId(data.homeTeamId) &&
+        data.homeTeamName is string && data.homeTeamName.size() >= 1 && data.homeTeamName.size() <= 80 &&
+        isValidId(data.awayTeamId) &&
+        data.homeTeamId != data.awayTeamId &&
+        data.awayTeamName is string && data.awayTeamName.size() >= 1 && data.awayTeamName.size() <= 80 &&
+        data.homeScore is number && data.homeScore >= 0 && data.homeScore <= 9999 &&
+        data.awayScore is number && data.awayScore >= 0 && data.awayScore <= 9999 &&
+        data.scheduledAt is string && data.scheduledAt.size() >= 4 && data.scheduledAt.size() <= 40 &&
+        data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 100 &&
+        data.status in ['scheduled', 'live', 'final'] &&
+        data.lastUpdatedByUid == request.auth.uid &&
+        data.lastUpdatedByName is string && data.lastUpdatedByName.size() >= 1 && data.lastUpdatedByName.size() <= 80 &&
+        data.lastUpdatedByRole in ['organizer', 'captain', 'player'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApprovalRequest(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId', 'teamId', 'teamName', 'playerId', 'requesterUid', 'requesterName',
+          'requesterRole', 'requestType', 'note', 'captainApproved', 'organizerApproved',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tournamentId', 'teamId', 'teamName', 'playerId', 'requesterUid', 'requesterName',
+          'requesterRole', 'requestType', 'note', 'captainApproved', 'organizerApproved',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tournamentId == tournamentId &&
+        isValidId(data.teamId) &&
+        data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 80 &&
+        isOptionalId(data.playerId) &&
+        isValidId(data.requesterUid) &&
+        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80 &&
+        data.requesterRole in ['captain', 'player'] &&
+        data.requestType in ['captain_score_update', 'player_score_schedule'] &&
+        data.note is string && data.note.size() <= 240 &&
+        data.captainApproved is bool &&
+        data.organizerApproved is bool &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Users, Private PII, Avatars & Memberships
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(userId) && isOwner(userId) &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'hasAvatar', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isVerifiedUser() && isValidId(userId) && docId == 'profile' && isOwner(userId) &&
+          isValidUserPrivate(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(userId) && docId == 'profile' &&
+          isValidUserPrivate(incoming(), userId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /memberships/{tournamentId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(tournamentId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+          resource.data.userId == userId;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(tournamentId) &&
+          isValidUserMembership(incoming(), userId, tournamentId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (isOwner(userId) && incoming().role == 'player' && tournamentExists(tournamentId)) ||
+            (isOwner(userId) && incoming().role == 'organizer' &&
+              existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid) ||
+            isTournamentOrganizer(tournamentId) ||
+            isAdmin()
+          );
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(tournamentId) &&
+          isValidUserMembership(incoming(), userId, tournamentId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isTournamentOrganizer(tournamentId) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'teamId', 'tournamentName', 'sport', 'updatedAt'])) ||
+            isAdmin()
+          );
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(tournamentId) &&
+          (isOwner(userId) || isTournamentOrganizer(tournamentId) || isAdmin());
+      }
+    }
+
+    match /userAvatars/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(userId) && isOwner(userId) &&
+        isValidUserAvatar(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) &&
+        isValidUserAvatar(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['photoDataUrl', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // Join Codes (Exact Lookup Only — No List Scraping)
+    // =========================================================================
+
+    match /joinCodes/{code} {
+      allow get: if isSignedIn() && isValidJoinCode(code);
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidJoinCode(code) &&
+        isValidJoinCodeDoc(incoming(), code) &&
+        incoming().organizerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)) &&
+        getAfter(/databases/$(database)/documents/tournaments/$(incoming().tournamentId)).data.organizerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidJoinCode(code) &&
+        (existing().organizerId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // Tournaments & Master-Gated Subcollections
+    // =========================================================================
+
+    match /tournaments/{tournamentId} {
+      allow get: if isSignedIn() && isValidId(tournamentId) &&
+        (existing().organizerId == request.auth.uid || isTournamentMember(tournamentId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.organizerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(tournamentId) &&
+        isValidTournament(incoming()) &&
+        incoming().organizerId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() && isValidId(tournamentId) &&
+        isValidTournament(incoming()) &&
+        incoming().organizerId == existing().organizerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().organizerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sport', 'season', 'venue', 'status', 'updatedAt'])) ||
+          isAdmin()
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(tournamentId) &&
+        (existing().organizerId == request.auth.uid || isAdmin());
+
+      // -----------------------------------------------------------------------
+      // Authoritative Members & Approval Flags
+      // -----------------------------------------------------------------------
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(memberId) &&
+          (isOwner(memberId) || isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(memberId) &&
+          isValidTournamentMember(incoming(), tournamentId, memberId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            // Organizer bootstrapping self on tournament creation
+            (isOwner(memberId) &&
+              incoming().role == 'organizer' &&
+              incoming().captainApproved == true &&
+              incoming().organizerApproved == true &&
+              existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid) ||
+            // Signed-in user joining as unapproved player (cannot self-assign captain/organizer or approvals)
+            (isOwner(memberId) &&
+              tournamentExists(tournamentId) &&
+              incoming().role == 'player' &&
+              incoming().captainApproved == false &&
+              incoming().organizerApproved == false) ||
+            // Tournament organizer adding/pre-authorizing a member
+            isTournamentOrganizer(tournamentId) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(memberId) &&
+          isValidTournamentMember(incoming(), tournamentId, memberId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Tier 1: Tournament Organizer can assign role, teamId, and organizerApproved
+            (isTournamentOrganizer(tournamentId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'teamId', 'organizerApproved', 'displayName', 'updatedAt'])) ||
+            // Tier 2: Team Captain can grant/revoke captainApproved ONLY for players on their team
+            (existing().role == 'player' &&
+              isTeamCaptain(tournamentId, existing().teamId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['captainApproved', 'updatedAt'])) ||
+            // Tier 3: Member can update their own displayName or join an open team (resets approvals to false)
+            (isOwner(memberId) &&
+              existing().role == 'player' &&
+              incoming().captainApproved == false &&
+              incoming().organizerApproved == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'teamId', 'captainApproved', 'organizerApproved', 'updatedAt'])) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(memberId) &&
+          (isTournamentOrganizer(tournamentId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Teams (Captain Score Permission Controlled Strictly by Organizer)
+      // -----------------------------------------------------------------------
+      match /teams/{teamId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(teamId) &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(teamId) &&
+          isValidTeam(incoming(), tournamentId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid) ||
+            isTournamentOrganizer(tournamentId) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(teamId) &&
+          isValidTeam(incoming(), tournamentId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isTournamentOrganizer(tournamentId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortCode', 'captainUid', 'captainName', 'captainScorePermission', 'updatedAt'])) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(teamId) &&
+          (isTournamentOrganizer(tournamentId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Roster Players (No PII — Added by Organizer or Team Captain)
+      // -----------------------------------------------------------------------
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(playerId) &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          isValidPlayer(incoming(), tournamentId) &&
+          incoming().addedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            // Organizer can add any player/captain to any team in the tournament (supports atomic seed batch)
+            (existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid &&
+              existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/teams/$(incoming().teamId))) ||
+            // Team Captain can add players (manual or contacts) to their own team; cannot grant organizerScoreApproval
+            (isTeamCaptain(tournamentId, incoming().teamId) &&
+              incoming().role == 'player' &&
+              incoming().organizerScoreApproval == false) ||
+            // Member registering their own unapproved player card
+            (isTournamentMember(tournamentId) &&
+              teamExists(tournamentId, incoming().teamId) &&
+              incoming().userId == request.auth.uid &&
+              incoming().role == 'player' &&
+              incoming().captainScoreApproval == false &&
+              incoming().organizerScoreApproval == false) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          isValidPlayer(incoming(), tournamentId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().addedByUid == existing().addedByUid &&
+          incoming().updatedAt == request.time &&
+          (
+            // Organizer edits player details, linked user, role, or organizerScoreApproval
+            (isTournamentOrganizer(tournamentId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'jerseyNumber', 'position', 'role', 'userId',
+                'hasAvatar', 'organizerScoreApproval', 'updatedAt'
+              ])) ||
+            // Team Captain edits player details on their team or grants/revokes captainScoreApproval
+            (isTeamCaptain(tournamentId, existing().teamId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'jerseyNumber', 'position', 'hasAvatar',
+                'captainScoreApproval', 'updatedAt'
+              ])) ||
+            // Linked player updates their own avatar flag after gallery upload
+            (existing().userId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['hasAvatar', 'updatedAt'])) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          (isTournamentOrganizer(tournamentId) ||
+            (resource != null && isTeamCaptain(tournamentId, existing().teamId)) ||
+            isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Isolated Player Contact PII (Organizer, Team Captain, or Linked Player)
+      // -----------------------------------------------------------------------
+      match /playerContacts/{playerId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(playerId) &&
+          (
+            isTournamentOrganizer(tournamentId) ||
+            isTeamCaptain(tournamentId, existing().teamId) ||
+            existing().userId == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (
+            isTournamentOrganizer(tournamentId) ||
+            (isTournamentMember(tournamentId) &&
+              getMember(tournamentId).role == 'captain' &&
+              resource.data.teamId == getMember(tournamentId).teamId) ||
+            resource.data.userId == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          isValidPlayerContact(incoming(), tournamentId, playerId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid) ||
+            isTournamentOrganizer(tournamentId) ||
+            isTeamCaptain(tournamentId, incoming().teamId) ||
+            (isTournamentMember(tournamentId) && incoming().userId == request.auth.uid) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          isValidPlayerContact(incoming(), tournamentId, playerId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().teamId == existing().teamId &&
+          incoming().updatedAt == request.time &&
+          (
+            (isTournamentOrganizer(tournamentId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'userId', 'updatedAt'])) ||
+            (isTeamCaptain(tournamentId, existing().teamId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])) ||
+            (existing().userId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          (isTournamentOrganizer(tournamentId) ||
+            (resource != null && isTeamCaptain(tournamentId, existing().teamId)) ||
+            isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Player Gallery Avatars (Dedicated Doc to Keep Roster Light)
+      // -----------------------------------------------------------------------
+      match /playerAvatars/{playerId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(playerId) &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          isValidPlayerAvatar(incoming(), tournamentId, playerId) &&
+          incoming().updatedByUid == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (
+            isTournamentOrganizer(tournamentId) ||
+            isTeamCaptain(tournamentId, incoming().teamId) ||
+            (isTournamentMember(tournamentId) && incoming().userId == request.auth.uid) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          isValidPlayerAvatar(incoming(), tournamentId, playerId) &&
+          incoming().teamId == existing().teamId &&
+          incoming().updatedByUid == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (
+            isTournamentOrganizer(tournamentId) ||
+            isTeamCaptain(tournamentId, existing().teamId) ||
+            existing().userId == request.auth.uid ||
+            isAdmin()
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoDataUrl', 'updatedByUid', 'updatedAt']);
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(playerId) &&
+          (isTournamentOrganizer(tournamentId) || existing().userId == request.auth.uid || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Matches (Strictly Gated: Organizer, Approved Captain, or Dual-Approved Player)
+      // -----------------------------------------------------------------------
+      match /matches/{matchId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(matchId) &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(matchId) &&
+          isValidMatch(incoming(), tournamentId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            // Organizer bootstrapping or creating a match (supports atomic seed batch)
+            (existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+              getAfter(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerId == request.auth.uid &&
+              existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/teams/$(incoming().homeTeamId)) &&
+              existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId)/teams/$(incoming().awayTeamId))) ||
+            // Dual-Approved Player scheduling a match for their team
+            (hasDualPlayerPermissionForMatch(tournamentId, incoming().homeTeamId, incoming().awayTeamId) &&
+              teamExists(tournamentId, incoming().homeTeamId) &&
+              teamExists(tournamentId, incoming().awayTeamId)) ||
+            // Approved Captain scheduling a match for their team
+            (teamExists(tournamentId, incoming().homeTeamId) &&
+              teamExists(tournamentId, incoming().awayTeamId) &&
+              (hasCaptainScorePermission(tournamentId, incoming().homeTeamId) ||
+                hasCaptainScorePermission(tournamentId, incoming().awayTeamId))) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(matchId) &&
+          isValidMatch(incoming(), tournamentId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().homeTeamId == existing().homeTeamId &&
+          incoming().awayTeamId == existing().awayTeamId &&
+          incoming().updatedAt == request.time &&
+          (
+            // Tier 1: Organizer can update score, schedule, venue, or finalize/reopen
+            (isTournamentOrganizer(tournamentId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'homeScore', 'awayScore', 'scheduledAt', 'venue', 'status',
+                'lastUpdatedByUid', 'lastUpdatedByName', 'lastUpdatedByRole', 'updatedAt'
+              ])) ||
+            // Tier 2: Dual-Approved Player (BOTH Captain AND Organizer approved) — blocked once match is final
+            (existing().status != 'final' &&
+              incoming().lastUpdatedByRole == 'player' &&
+              hasDualPlayerPermissionForMatch(tournamentId, existing().homeTeamId, existing().awayTeamId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'homeScore', 'awayScore', 'scheduledAt', 'venue', 'status',
+                'lastUpdatedByUid', 'lastUpdatedByName', 'lastUpdatedByRole', 'updatedAt'
+              ])) ||
+            // Tier 3: Authorized Captain (with Organizer permission) — blocked once match is final
+            (existing().status != 'final' &&
+              incoming().lastUpdatedByRole == 'captain' &&
+              (hasCaptainScorePermission(tournamentId, existing().homeTeamId) ||
+                hasCaptainScorePermission(tournamentId, existing().awayTeamId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'homeScore', 'awayScore', 'scheduledAt', 'venue', 'status',
+                'lastUpdatedByUid', 'lastUpdatedByName', 'lastUpdatedByRole', 'updatedAt'
+              ])) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(matchId) &&
+          (isTournamentOrganizer(tournamentId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // Approval Requests (Captain -> Organizer; Player -> Captain + Organizer)
+      // -----------------------------------------------------------------------
+      match /approvalRequests/{requestId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(requestId) &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+          resource.data.tournamentId == tournamentId &&
+          (isTournamentOrganizer(tournamentId) || isTournamentMember(tournamentId) || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(tournamentId) && isValidId(requestId) &&
+          isValidApprovalRequest(incoming(), tournamentId) &&
+          incoming().requesterUid == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().organizerApproved == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          teamExists(tournamentId, incoming().teamId) &&
+          (
+            // Captain requesting Organizer permission to update scores
+            (incoming().requestType == 'captain_score_update' &&
+              incoming().requesterRole == 'captain' &&
+              incoming().captainApproved == true &&
+              isTeamCaptain(tournamentId, incoming().teamId)) ||
+            // Player requesting BOTH Captain and Organizer approval to enter & schedule scores
+            (incoming().requestType == 'player_score_schedule' &&
+              incoming().requesterRole == 'player' &&
+              incoming().captainApproved == false &&
+              isTournamentMember(tournamentId) &&
+              getMember(tournamentId).teamId == incoming().teamId) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(tournamentId) && isValidId(requestId) &&
+          isValidApprovalRequest(incoming(), tournamentId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().requesterUid == existing().requesterUid &&
+          incoming().teamId == existing().teamId &&
+          incoming().requestType == existing().requestType &&
+          incoming().updatedAt == request.time &&
+          (
+            // Organizer sign-off (cannot modify captainApproved)
+            (isTournamentOrganizer(tournamentId) &&
+              existing().status == 'pending' &&
+              incoming().captainApproved == existing().captainApproved &&
+              ((incoming().status == 'approved' && incoming().organizerApproved == true && existing().captainApproved == true) ||
+                (incoming().status == 'pending' && incoming().organizerApproved == true && existing().captainApproved == false) ||
+                (incoming().status == 'rejected' && incoming().organizerApproved == false)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['organizerApproved', 'status', 'updatedAt'])) ||
+            // Team Captain sign-off for player requests (cannot modify organizerApproved)
+            (existing().requestType == 'player_score_schedule' &&
+              existing().status == 'pending' &&
+              isTeamCaptain(tournamentId, existing().teamId) &&
+              incoming().organizerApproved == existing().organizerApproved &&
+              ((incoming().status == 'approved' && incoming().captainApproved == true && existing().organizerApproved == true) ||
+                (incoming().status == 'pending' && incoming().captainApproved == true && existing().organizerApproved == false) ||
+                (incoming().status == 'rejected' && incoming().captainApproved == false)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['captainApproved', 'status', 'updatedAt'])) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(tournamentId) && isValidId(requestId) &&
+          (isTournamentOrganizer(tournamentId) || existing().requesterUid == request.auth.uid || isAdmin());
+      }
+    }
+  }
+}

@@ -1,0 +1,701 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public user profile metadata without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hasAvatar": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "displayName", "hasAvatar", "createdAt", "updatedAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Owner-only private user PII document.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "email", "phone", "createdAt", "updatedAt"]
+    },
+    "UserAvatar": {
+      "title": "UserAvatar",
+      "description": "Compact compressed gallery profile picture for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 65000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "photoDataUrl", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "User-scoped index of tournaments the user participates in.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tournamentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sport": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "role": {
+          "type": "string",
+          "enum": ["organizer", "captain", "player"]
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "tournamentId", "tournamentName", "sport", "role", "teamId", "createdAt", "updatedAt"]
+    },
+    "JoinCode": {
+      "title": "JoinCode",
+      "description": "Exact-lookup invite code mapping to a tournament.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tournamentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sport": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "organizerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "tournamentId", "tournamentName", "sport", "organizerId", "createdAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Top-level tournament entity owned by a Tournament Organizer.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "sport": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "season": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "venue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "joinCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "organizerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "sport", "season", "venue", "joinCode", "organizerId", "organizerName", "status", "createdAt", "updatedAt"]
+    },
+    "TournamentMember": {
+      "title": "TournamentMember",
+      "description": "Authoritative RBAC membership and permission state for a user within a tournament.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["organizer", "captain", "player"]
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "captainApproved": {
+          "type": "boolean"
+        },
+        "organizerApproved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "tournamentId", "displayName", "role", "teamId", "captainApproved", "organizerApproved", "createdAt", "updatedAt"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Team competing in a tournament with organizer-gated captain scoring permission.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "shortCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 6
+        },
+        "captainUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "captainName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "captainScorePermission": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tournamentId", "name", "shortCode", "captainUid", "captainName", "captainScorePermission", "createdAt", "updatedAt"]
+    },
+    "Player": {
+      "title": "Player",
+      "description": "Tournament roster player record without PII.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "jerseyNumber": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["captain", "player"]
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "hasAvatar": {
+          "type": "boolean"
+        },
+        "captainScoreApproval": {
+          "type": "boolean"
+        },
+        "organizerScoreApproval": {
+          "type": "boolean"
+        },
+        "addedVia": {
+          "type": "string",
+          "enum": ["manual", "contacts"]
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tournamentId",
+        "teamId",
+        "displayName",
+        "jerseyNumber",
+        "position",
+        "role",
+        "userId",
+        "hasAvatar",
+        "captainScoreApproval",
+        "organizerScoreApproval",
+        "addedVia",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerContact": {
+      "title": "PlayerContact",
+      "description": "Isolated PII contact details (phone and email) for a roster player, restricted to organizer, team captain, or the linked player.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tournamentId", "teamId", "playerId", "userId", "email", "phone", "createdAt", "updatedAt"]
+    },
+    "PlayerAvatar": {
+      "title": "PlayerAvatar",
+      "description": "Dedicated gallery-uploaded profile photo document for a roster player.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 65000
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tournamentId", "teamId", "playerId", "userId", "photoDataUrl", "updatedByUid", "updatedAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Tournament match schedule and score record gated by organizer, authorized captain, or dual-approved player.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "homeTeamId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "homeTeamName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "awayTeamId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "awayTeamName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "homeScore": {
+          "type": "number"
+        },
+        "awayScore": {
+          "type": "number"
+        },
+        "scheduledAt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "venue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "live", "final"]
+        },
+        "lastUpdatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastUpdatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lastUpdatedByRole": {
+          "type": "string",
+          "enum": ["organizer", "captain", "player"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tournamentId",
+        "homeTeamId",
+        "homeTeamName",
+        "awayTeamId",
+        "awayTeamName",
+        "homeScore",
+        "awayScore",
+        "scheduledAt",
+        "venue",
+        "status",
+        "lastUpdatedByUid",
+        "lastUpdatedByName",
+        "lastUpdatedByRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApprovalRequest": {
+      "title": "ApprovalRequest",
+      "description": "Permission request workflow for captains requesting organizer approval or players requesting both captain and organizer approval.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "playerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "requesterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "requesterRole": {
+          "type": "string",
+          "enum": ["captain", "player"]
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["captain_score_update", "player_score_schedule"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "captainApproved": {
+          "type": "boolean"
+        },
+        "organizerApproved": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tournamentId",
+        "teamId",
+        "teamName",
+        "playerId",
+        "requesterUid",
+        "requesterName",
+        "requesterRole",
+        "requestType",
+        "note",
+        "captainApproved",
+        "organizerApproved",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public profile display metadata for signed-in users."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Owner-only private user contact PII."
+    },
+    "/userAvatars/{userId}": {
+      "schema": { "$ref": "#/entities/UserAvatar" },
+      "description": "User's gallery-uploaded profile photo stored outside primary profile doc."
+    },
+    "/users/{userId}/memberships/{tournamentId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "User-scoped index of tournaments the user belongs to."
+    },
+    "/joinCodes/{code}": {
+      "schema": { "$ref": "#/entities/JoinCode" },
+      "description": "Exact-lookup tournament invite code registry."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Core tournament records managed by Tournament Organizers."
+    },
+    "/tournaments/{tournamentId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TournamentMember" },
+      "description": "Authoritative RBAC roles and approval flags per tournament member."
+    },
+    "/tournaments/{tournamentId}/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Teams in a tournament including organizer-controlled captainScorePermission."
+    },
+    "/tournaments/{tournamentId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "Team roster players with dual captain/organizer score-scheduling approval flags."
+    },
+    "/tournaments/{tournamentId}/playerContacts/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerContact" },
+      "description": "Isolated PII contact details imported from contacts or entered manually."
+    },
+    "/tournaments/{tournamentId}/playerAvatars/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerAvatar" },
+      "description": "Gallery-uploaded profile images for roster players."
+    },
+    "/tournaments/{tournamentId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Scheduled matches and live/final scores gated by role and approval status."
+    },
+    "/tournaments/{tournamentId}/approvalRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ApprovalRequest" },
+      "description": "Approval queue for captain score-update permission and dual-approval player score/schedule requests."
+    }
+  }
+}
